@@ -1,0 +1,31 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv/
+
+# Downloaded ECTS sources (PDF cards & scraped course directories)
+*.pdf
+Automatyka, cybernetyka i robotyka/
+Informatyka/
+Informatyka (studia w jęz. angielskim)/
+karty/
+ects/
+
+# Temporary extraction outputs
+cards_summary.json
+ects_extracted.json
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# agent output
+/raport_studiow

@@ -1,0 +1,9 @@
+[project]
+name = "ects-study-advisor"
+version = "0.1.0"
+description = "PG ECTS course card scraper and AI agent skill for comparing master's degree tracks and specializations."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "pypdf>=5.0.0",
+]
