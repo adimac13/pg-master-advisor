@@ -9,10 +9,12 @@ dist/
 *.egg-info/
 wheels/
 
-# Virtual environments
+# Virtual environments and test caches
 .venv/
+.pytest_cache/
 
 # Downloaded ECTS sources (PDF cards, manifests & scraped course directories)
+*.pdf
 data/
 .cache/
 

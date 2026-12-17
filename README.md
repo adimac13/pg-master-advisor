@@ -1,53 +1,102 @@
 # PG ECTS Study Advisor (`ects-doradca-studiow`)
 
-Tools and an AI agent skill for downloading course cards (PDF) from the Gdańsk University of Technology (`ects.pg.edu.pl`) catalog and generating a personalized, honest study program comparison report.
+CLI tools and an AI agent skill for scraping Gdańsk University of Technology (`ects.pg.edu.pl`) ECTS course cards, extracting structured curriculum metrics, and generating an honest, personalized study program comparison report.
 
-## Contents
+## Architecture Overview
 
-- `scrape_ects.py` — downloads all subject cards (`.pdf`) and generates `manifest.json` (with semester, ECTS, and elective block metadata) for every specialization of a given `ects.pg.edu.pl` degree program into `data/<Course>/<Specialization>/*.pdf`.
-- `.agents/skills/ects-doradca-studiow/` — agent skill (`SKILL.md` + `scripts/extract_cards.py`) that interviews the student about their interests, career goals, and study preferences, extracts and deduplicates all PDF cards, and generates a detailed Markdown comparison report.
-- `raport_studiow.md`, `analiza_*.md` — generated comparison reports (created locally, ignored by Git).
+The workflow has three components:
 
-> **Note:** Downloaded ECTS PDF files, manifests (`data/`), extraction summaries (`.cache/`), and generated reports are excluded via `.gitignore` and are not committed to the repository.
+1. **Scraper (`.agents/skills/ects-doradca-studiow/scripts/scrape_ects.py`)** — searches the `ects.pg.edu.pl` catalog or fetches a direct course URL, downloads PDF course cards and `manifest.json` metadata into `data/<Course>/<Specialization>/`, and isolates 1st-cycle degree structures under `data/_1st_cycle/`.
+2. **Extractor (`.agents/skills/ects-doradca-studiow/scripts/extract_cards.py`)** — parses PDF cards and `manifest.json` into `.cache/cards_summary.json` (handling "choose 1 of N" variant deduplication, per-semester hours/ECTS, missing-ECTS checks, prerequisites, and grading/attendance flags) and exposes `--list` / `--show` CLI views.
+3. **Agent Skill (`.agents/skills/ects-doradca-studiow/SKILL.md`)** — guides a coding agent through Step 0 onboarding, a blind-by-default adaptive interview, a two-score ranking (`Substance` + `Practicality/Workload`), and a layered Markdown report (`raport_studiow.md` or `analiza_<course>.md`).
 
-## Usage
+## Prerequisites
 
-### 1. Download ECTS course cards
+- **Python** `>= 3.10`
+- **[`uv`](https://docs.astral.sh/uv/)** (resolves dependencies automatically from `pyproject.toml` and PEP 723 script headers)
+- **`pypdf >= 5.0.0`** (installed on demand by `uv run`)
+- **A compatible AI coding agent** (to run the `ects-doradca-studiow` skill)
 
-Requires [`uv`](https://docs.astral.sh/uv/) (uses standard library only):
+## Quick Start
 
-```bash
-uv run scrape_ects.py [https://ects.pg.edu.pl/pl/courses/18676](https://ects.pg.edu.pl/pl/courses/18676)
+All commands below work in Windows PowerShell 5.1 as well as macOS/Linux shells. Add `--offline` after `uv run` when running against a populated local `uv` cache without network access.
+
+### 1. Scrape ECTS course cards (`scrape_ects.py`)
+
+Download all specializations from a direct course URL (reuses cached `data/` files unless `--overwrite` is passed):
+
+```powershell
+uv run .agents/skills/ects-doradca-studiow/scripts/scrape_ects.py https://ects.pg.edu.pl/pl/courses/18676
 ```
 
-Options:
+Search the catalog (automatically selects the nearest upcoming intake, with an explicit fallback to the latest available cohort):
+
+```powershell
+uv run .agents/skills/ects-doradca-studiow/scripts/scrape_ects.py --search "Informatyka" --cycle II --list-only
+uv run .agents/skills/ects-doradca-studiow/scripts/scrape_ects.py --search "Informatyka" --cycle II --limit 5
+```
+
+Fetch only the lightweight HTML structure (`manifest.json`, zero PDFs) for a 1st-cycle degree, and optionally download individual 1st-cycle cards ad hoc for prerequisite checks:
+
+```powershell
+uv run .agents/skills/ects-doradca-studiow/scripts/scrape_ects.py --search "Informatyka" --cycle I --structure-only --limit 1
+uv run .agents/skills/ects-doradca-studiow/scripts/scrape_ects.py --output data/_1st_cycle --subject-id 400459
+```
+
+Useful options:
 - `-o, --output <dir>` — destination directory (default: `data/`)
 - `-w, --workers <n>` — parallel downloads (default: `5`)
+- `--mode {stacjonarne,niestacjonarne,full-time,part-time}`, `--lang {pl,en}`, `--intake <nearest|latest|substring>`
+- `--spec <substring ...>` — filter specializations by name or `subcourse_id`
+- `--all` — download all matched catalog entries instead of stopping on multi-match safety check
 - `--overwrite` — re-download existing PDFs
 
-### 2. Extract structured data from PDFs
+### 2. Extract and inspect structured data (`extract_cards.py`)
 
-```bash
-uv run .agents/skills/ects-doradca-studiow/scripts/extract_cards.py
+Build the compact JSON summary (skips `_1st_cycle/` by default unless `--include-cycle1` is passed):
+
+```powershell
+uv run .agents/skills/ects-doradca-studiow/scripts/extract_cards.py data -o .cache/cards_summary.json --compact
 ```
 
-Options:
-- `[target_dir]` — folder to scan (default: `data/`, falls back to `.` if no PDFs exist in `data/`)
-- `-o, --output <path>` — output JSON path (default: `.cache/cards_summary.json`; use `-` for stdout)
-- `--compact` — omit `lecturers`, `grading`, and `raw_excerpt` fields to keep output smaller
-- `--full-text` — include full raw PDF text
+List programs, specializations, card counts, semester breakdowns, and missing-ECTS checks:
 
-### 3. Generate a personalized report with the agent skill
+```powershell
+uv run .agents/skills/ects-doradca-studiow/scripts/extract_cards.py --input .cache/cards_summary.json --list
+```
 
-Ask your coding agent to run the `ects-doradca-studiow` skill after downloading the ECTS cards into `data/`. The skill will:
-1. Interview you about your interests, career plans, and deal-breakers.
-2. Extract and analyze all downloaded PDFs (taking `is_elective` modules into account).
-3. Save a detailed Markdown report (`raport_studiow.md` or `analiza_<kierunek>.md`) in the workspace root.
+Inspect full untruncated card details (`goal`, `syllabus`, `prerequisites`, `hours`, `remote_hours`, `grading_flags`):
 
-## File Locations Summary
+```powershell
+uv run .agents/skills/ects-doradca-studiow/scripts/extract_cards.py --input .cache/cards_summary.json --course "Informatyka" --common --show --mandatory-only
+uv run .agents/skills/ects-doradca-studiow/scripts/extract_cards.py --input .cache/cards_summary.json --course "Informatyka" --spec "Uczenie maszynowe" --show --mandatory-only --include-unknown
+```
 
-| Artifact | Default Path | Git-tracked? |
+Useful options:
+- `--full-text` — include full raw PDF text in JSON output
+- `--subject-id <id ...>` — filter `--show` to specific card IDs
+- `--mandatory-only` — keep only confirmed mandatory cards (`is_elective: false`)
+- `--include-unknown` — include `[UNKNOWN]` cards (`is_elective: null`, e.g., folders without `manifest.json`) alongside `--mandatory-only`
+
+### 3. Run the `ects-doradca-studiow` agent skill
+
+Ask your coding agent to run the `ects-doradca-studiow` skill. It checks `data/`, optionally fetches missing 2nd-cycle programs and your 1st-cycle structure, conducts a blind-by-default adaptive interview, scores every option on **Substance** and **Practicality/Workload**, and writes a layered Markdown report (`raport_studiow.md` or `analiza_<course>.md`) in the repository root.
+
+### 4. Run the offline test suite
+
+The regression tests in `tests/` run 100% offline using local fixtures (no requests to `ects.pg.edu.pl`):
+
+```powershell
+uv run --offline --no-project --with "pypdf>=5.0.0,<7.0.0" --with pytest pytest -v
+```
+
+*(If running in an online environment without pre-cached wheels, omit `--offline`.)*
+
+## Artifacts & `.gitignore`
+
+| Artifact | Default Path | Git-tracked |
 | :--- | :--- | :--- |
-| Downloaded PDFs & manifests | `data/<Course>/.../` | No (`.gitignore`) |
-| Extraction summary JSON | `.cache/cards_summary.json` | No (`.gitignore`) |
-| Generated Markdown reports | `raport_studiow.md`, `analiza_*.md` | No (`.gitignore`) |
+| Downloaded 2nd-cycle PDFs & manifests | `data/<Course>/.../` | No (`.gitignore`) |
+| 1st-cycle structure & ad-hoc PDFs | `data/_1st_cycle/<Course>/` | No (`.gitignore`) |
+| Extracted summary JSON | `.cache/cards_summary.json` | No (`.gitignore`) |
+| Generated comparison reports | `raport_studiow.md`, `analiza_*.md` | No (`.gitignore`) |
