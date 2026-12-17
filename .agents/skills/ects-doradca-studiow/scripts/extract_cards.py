@@ -18,6 +18,7 @@ Uzycie:
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import re
 import sys
@@ -38,9 +39,9 @@ IGNORED_DIRS = {
     ".cache",
 }
 PAGE_HEADER_RE = re.compile(
-    r"Data wygenerowania:.*?Strona\s+\d+\s+z\s*\n?\s*\d+\s*", re.S
+    r"Data wygenerowania:.*?Strona\s+\d+\s+z\s*\n?\s*\d+\s*", re.DOTALL
 )
-FOOTER_RE = re.compile(r"Dokument wygenerowany elektronicznie\.[^\n]*", re.I)
+FOOTER_RE = re.compile(r"Dokument wygenerowany elektronicznie\.[^\n]*", re.IGNORECASE)
 
 
 def has_pdf_files(target_dir: Path) -> bool:
@@ -63,13 +64,13 @@ def extract_pdf_text(pdf_path: Path) -> str:
 def _extract_between(
     text: str, start_pattern: str, end_patterns: list[str]
 ) -> str | None:
-    start_m = re.search(start_pattern, text, re.I)
+    start_m = re.search(start_pattern, text, re.IGNORECASE)
     if not start_m:
         return None
     rest = text[start_m.end() :]
     end_pos = len(rest)
     for ep in end_patterns:
-        end_m = re.search(ep, rest, re.I)
+        end_m = re.search(ep, rest, re.IGNORECASE)
         if end_m and end_m.start() < end_pos:
             end_pos = end_m.start()
     cleaned = "\n".join(line.rstrip() for line in rest[:end_pos].strip().splitlines())
@@ -107,16 +108,18 @@ def parse_ects_card(raw_text: str, filename: str) -> dict:
     )
 
     semester_m = re.search(
-        r"(?:Semestr studiów|Semester of studies)\s+(\d+)", raw_text, re.I
+        r"(?:Semestr studiów|Semester of studies)\s+(\d+)", raw_text, re.IGNORECASE
     )
     ects_m = re.search(
-        r"(?:Liczba punktów ECTS|ECTS credits)\s+([\d.,]+)", raw_text, re.I
+        r"(?:Liczba punktów ECTS|ECTS credits)\s+([\d.,]+)", raw_text, re.IGNORECASE
     )
     assessment_m = re.search(
-        r"(?:Forma zaliczenia|Assessment method)\s+([^\n]+)", raw_text, re.I
+        r"(?:Forma zaliczenia|Assessment method)\s+([^\n]+)", raw_text, re.IGNORECASE
     )
     language_m = re.search(
-        r"(?:Język wykładowy|Language of instruction)\s+([^\n]+)", raw_text, re.I
+        r"(?:Język wykładowy|Language of instruction)\s+([^\n]+)",
+        raw_text,
+        re.IGNORECASE,
     )
 
     hours = {}
@@ -213,7 +216,7 @@ def load_manifest(folder: Path) -> dict | None:
         return None
     try:
         return json.loads(manifest_path.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         return None
 
 
@@ -311,7 +314,7 @@ def scan_root(
     canonical_to_card_id: dict[str, str] = {}
 
     for course_name, specs_map in grouped.items():
-        spec_names = [s for s in specs_map.keys() if s]
+        spec_names = [s for s in specs_map if s]
         spec_to_ids: dict[str, list[str]] = {}
         course_card_specs: dict[str, list[str]] = defaultdict(list)
 
@@ -458,12 +461,15 @@ def scan_root(
 
 
 def main(argv: list[str] | None = None) -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        try:
-            sys.stdout.reconfigure(encoding="utf-8")
-            sys.stderr.reconfigure(encoding="utf-8")
-        except Exception:
-            pass
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            try:
+                stream.reconfigure(encoding="utf-8")
+            except (OSError, ValueError) as err:
+                print(
+                    f"[OSTRZEZENIE] Nie udalo sie ustawic UTF-8: {err}",
+                    file=sys.stderr,
+                )
 
     parser = argparse.ArgumentParser(
         description="Rekurencyjnie wyciaga dane ze wszystkich kart przedmiotow ECTS (PDF) w workspace lub wskazanym folderze."

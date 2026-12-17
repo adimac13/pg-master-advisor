@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import html
+import io
 import json
 import re
 import sys
@@ -26,6 +27,7 @@ import urllib.request
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import ClassVar
 
 USER_AGENT = "Mozilla/5.0 (compatible; PG-ECTS-Scraper/1.0)"
 CARD_PDF_RE = re.compile(r"/subjects/(\d+)/card\.pdf$", re.IGNORECASE)
@@ -34,6 +36,9 @@ SUBCOURSE_RE = re.compile(
 )
 SPEC_PREFIX_RE = re.compile(r"^\s*(?:Specjalność|Specialization)\s*:\s*", re.IGNORECASE)
 SEMESTER_RE = re.compile(r"(?:Semestr|Semester)\s*:?\s*(\d+)", re.IGNORECASE)
+NETWORK_ERRORS = (urllib.error.URLError, TimeoutError, OSError)
+FETCH_ERRORS = (RuntimeError, *NETWORK_ERRORS)
+DOWNLOAD_ERRORS = (RuntimeError, ValueError, *NETWORK_ERRORS)
 
 
 @dataclass(frozen=True)
@@ -155,21 +160,23 @@ class LinkParser(HTMLParser):
 class SubjectsPageParser(HTMLParser):
     """Strukturalny parser strony /subjects wyciągający przedmioty, semestry, ECTS i moduły obieralne."""
 
-    SKIP_CELL_TEXTS = {
-        "pobierz",
-        "e",
-        "z",
-        "z/e",
-        "e/z",
-        "-",
-        "w",
-        "c",
-        "l",
-        "p",
-        "s",
-        "razem",
-        "total",
-    }
+    SKIP_CELL_TEXTS: ClassVar[frozenset[str]] = frozenset(
+        {
+            "pobierz",
+            "e",
+            "z",
+            "z/e",
+            "e/z",
+            "-",
+            "w",
+            "c",
+            "l",
+            "p",
+            "s",
+            "razem",
+            "total",
+        }
+    )
 
     def __init__(self, base_url: str) -> None:
         super().__init__()
@@ -632,7 +639,7 @@ def scrape_course(
     print(f"Pobieranie strony kierunku: {normalized_url}")
     try:
         course_html = fetch_html(normalized_url)
-    except Exception as err:
+    except FETCH_ERRORS as err:
         print(
             f"[BLAD] Nie udalo sie pobrac strony kierunku {normalized_url}: {err}",
             file=sys.stderr,
@@ -690,7 +697,7 @@ def scrape_course(
         print(f"\nPrzetwarzanie: {spec.name}")
         try:
             spec_html = fetch_html(spec.url)
-        except Exception as err:
+        except FETCH_ERRORS as err:
             total_errors += 1
             print(f"  [BLAD] Nie udalo sie pobrac {spec.url}: {err}", file=sys.stderr)
             continue
@@ -723,21 +730,22 @@ def scrape_course(
                 output_dir=spec_dir,
             )
             print(f"  Zapisano metadane: {manifest_path.name}")
-        except Exception as err:
+        except (OSError, TypeError, ValueError) as err:
             print(
                 f"  [OSTRZEZENIE] Nie udalo sie zapisac manifest.json: {err}",
                 file=sys.stderr,
             )
 
-        def download_and_save(
+        def download_one(
             card: SubjectCard,
+            target_dir: Path = spec_dir,
         ) -> tuple[SubjectCard, Path | None, str]:
             try:
                 if not overwrite:
                     existing = next(
                         (
                             p
-                            for p in spec_dir.glob(f"*-{card.subject_id}.pdf")
+                            for p in target_dir.glob(f"*-{card.subject_id}.pdf")
                             if p.is_file() and p.stat().st_size > 0
                         ),
                         None,
@@ -746,7 +754,7 @@ def scrape_course(
                         return card, existing, "skipped"
 
                 filename, data = get_card_pdf(card)
-                target_path = spec_dir / filename
+                target_path = target_dir / filename
                 if (
                     target_path.exists()
                     and target_path.stat().st_size > 0
@@ -755,7 +763,7 @@ def scrape_course(
                     return card, target_path, "skipped"
                 target_path.write_bytes(data)
                 return card, target_path, "saved"
-            except Exception as err:
+            except DOWNLOAD_ERRORS as err:
                 return card, None, f"error: {err}"
 
         saved_in_spec = 0
@@ -765,9 +773,9 @@ def scrape_course(
         with concurrent.futures.ThreadPoolExecutor(
             max_workers=max(1, workers)
         ) as executor:
-            futures = [executor.submit(download_and_save, card) for card in cards]
+            futures = [executor.submit(download_one, card) for card in cards]
             for fut in concurrent.futures.as_completed(futures):
-                card, path, status = fut.result()
+                card, _path, status = fut.result()
                 if status == "saved":
                     saved_in_spec += 1
                 elif status == "skipped":
@@ -824,11 +832,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    if hasattr(sys.stdout, "reconfigure"):
+    if isinstance(sys.stdout, io.TextIOWrapper):
         try:
             sys.stdout.reconfigure(encoding="utf-8")
-        except Exception:
-            pass
+        except (OSError, ValueError) as err:
+            print(
+                f"[OSTRZEZENIE] Nie udalo sie ustawic UTF-8: {err}",
+                file=sys.stderr,
+            )
     args = build_arg_parser().parse_args(argv)
     return scrape_course(
         course_url=args.url,
