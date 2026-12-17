@@ -1,25 +1,20 @@
-# Python-generated files
+# Byte-compiled / optimized / DLL files
 __pycache__/
-*.py[oc]
+*.py[cod]
+*$py.class
+
+# Distribution / packaging
 build/
 dist/
+*.egg-info/
 wheels/
-*.egg-info
 
 # Virtual environments
 .venv/
 
-# Downloaded ECTS sources (PDF cards & scraped course directories)
-*.pdf
-Automatyka, cybernetyka i robotyka/
-Informatyka/
-Informatyka (studia w jęz. angielskim)/
-karty/
-ects/
-
-# Temporary extraction outputs
-cards_summary.json
-ects_extracted.json
+# Downloaded ECTS sources (PDF cards, manifests & scraped course directories)
+data/
+.cache/
 
 # OS / editor files
 .DS_Store
@@ -27,5 +22,6 @@ Thumbs.db
 .idea/
 .vscode/
 
-# agent output
-/raport_studiow
+# Agent output (generated locally, ignored by Git)
+raport_studiow.md
+analiza_*.md
